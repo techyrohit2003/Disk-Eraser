@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Disk Eraser</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0; background: #f5f5f7; color: #1d1d1f;
+    font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  }
+  main { max-width: 620px; margin: 0 auto; padding: 56px 20px 72px; }
+  h1 { font-size: 22px; font-weight: 600; margin: 0 0 24px; }
+  .card { background: #fff; border: 1px solid #dcdce0; border-radius: 12px; padding: 20px 22px; margin: 0 0 14px; }
+  .name { font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
+  .facts { color: #55555c; margin-top: 2px; }
+  .drives { color: #6e6e76; font-size: 13px; margin-top: 10px; overflow-wrap: anywhere; }
+  .step { margin-top: 14px; font-weight: 600; }
+  .measure, .keep { color: #55555c; margin-top: 6px; }
+  .message { margin-top: 12px; font-size: 16px; }
+  .plain { color: #55555c; margin: 4px 2px 14px; }
+  progress { display: block; width: 100%; height: 8px; margin-top: 10px; accent-color: #1d1d1f; }
+  button {
+    font: inherit; font-weight: 600; border-radius: 8px; padding: 9px 16px;
+    border: 1px solid #c7c7cc; background: #fff; color: #1d1d1f; cursor: pointer;
+  }
+  button.danger { background: #d92d20; border-color: #d92d20; color: #fff; }
+  button:focus-visible { outline: 2px solid #1d1d1f; outline-offset: 2px; }
+  .card button { margin-top: 16px; }
+  dialog { border: 1px solid #dcdce0; border-radius: 12px; padding: 22px; max-width: 420px; color: #1d1d1f; }
+  dialog::backdrop { background: rgba(0, 0, 0, .35); }
+  dialog p { margin: 0; overflow-wrap: anywhere; }
+  .row { display: flex; gap: 10px; justify-content: flex-end; margin-top: 20px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Disk Eraser</h1>
+  <div id="view"></div>
+</main>
+<dialog id="confirm">
+  <p id="question"></p>
+  <div class="row">
+    <button id="cancel" autofocus>Cancel</button>
+    <button id="go" class="danger">Erase forever</button>
+  </div>
+</dialog>
+<script>
+"use strict";
+const TOKEN = "{{TOKEN}}";
+const INSTANCE = "{{INSTANCE}}";    // which start of the tool this page came from
+const view = document.getElementById("view");
+const confirmBox = document.getElementById("confirm");
+let chosen = null;      // the disk the confirm box is asking about
+let notice = "";        // the server's reason when it refused the last request
+let misses = 0;         // state requests that failed in a row
+let drawn = "";
+let live = null;        // the card of the running job, kept in place while the job runs
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function sizeText(n) {
+  const units = ["bytes", "KB", "MB", "GB", "TB", "PB"];
+  let v = n, i = 0;
+  while (i < units.length - 1 && Math.round(v * 10) / 10 >= 1000) { v /= 1000; i += 1; }
+  return (i === 0 ? String(v) : String(Math.round(v * 10) / 10)) + " " + units[i];
+}
+
+function leftText(seconds) {
+  if (seconds < 60) return "less than a minute left";
+  const m = Math.round(seconds / 60);
+  if (m < 60) return "about " + m + " min left";
+  const rest = m % 60;
+  return "about " + Math.floor(m / 60) + " h" + (rest ? " " + rest + " min" : "") + " left";
+}
+
+function post(path, body) {
+  return fetch(path, {
+    method: "POST", cache: "no-store",
+    headers: {"Content-Type": "application/json", "X-Token": TOKEN},
+    body: JSON.stringify(body || {})
+  }).then(async r => {
+    const answer = await r.json().catch(() => ({}));
+    notice = r.ok ? "" : (answer.error || "The request was refused.");
+  }).catch(() => { notice = ""; }).then(poll);
+}
+
+function resultCard(job) {
+  const card = el("div", "card");
+  // `when` comes with an erase of an earlier start of the tool: the time it ended.
+  card.append(el("div", "name", job.disk.name),
+              el("div", "facts", sizeText(job.disk.size) + (job.when ? " · " + job.when : "")),
+              el("div", "message", job.message));
+  return card;
+}
+
+// The card of a running job is made once and then only filled in again. Were it rebuilt at
+// every new number, a press on Stop that began on the old button and ended on the new one
+// would be lost.
+function runningCard() {
+  const made = {card: el("div", "card"), name: el("div", "name"), facts: el("div", "facts"),
+                step: el("div", "step"), bar: el("progress"), measure: el("div", "measure")};
+  made.bar.max = 100;
+  const stop = el("button", "", "Stop");
+  stop.addEventListener("click", () => post("/api/stop"));
+  made.card.append(made.name, made.facts, made.step, made.bar, made.measure,
+                   el("div", "keep", "Keep the disk connected and the lid open"), stop);
+  return made;
+}
+
+function fillRunning(made, job) {
+  made.name.textContent = job.disk.name;
+  made.facts.textContent = sizeText(job.disk.size);
+  made.step.textContent = (job.step > 0 ? "Step " + job.step + " of " + job.steps + " · " : "") + job.label;
+  const measured = job.percent !== null;
+  made.bar.hidden = !measured;
+  made.measure.hidden = !measured;
+  if (measured) {
+    made.bar.value = job.percent;
+    const words = [Math.floor(job.percent) + "%"];
+    if (job.seconds_left !== null) words.push(leftText(job.seconds_left));
+    made.measure.textContent = words.join(" · ");
+  }
+}
+
+function diskCard(disk) {
+  const card = el("div", "card");
+  card.dataset.id = String(disk.id);
+  card.append(el("div", "name", disk.name),
+              el("div", "facts", sizeText(disk.size) + (disk.kind ? " · " + disk.kind : "")));
+  if (disk.volumes.length) {
+    card.append(el("div", "drives", disk.volumes.map(
+      v => v.name + (v.size > 0 ? " (" + sizeText(v.size) + ")" : "")).join(", ")));
+  }
+  const button = el("button", "danger", "Delete all data");
+  button.addEventListener("click", () => {
+    chosen = disk;
+    document.getElementById("question").textContent =
+      "Erase " + disk.name + " (" + sizeText(disk.size) + ")? Everything on it will be gone for good.";
+    confirmBox.showModal();
+  });
+  card.append(button);
+  return card;
+}
+
+function draw(state) {
+  const key = JSON.stringify([state, notice]);
+  if (key === drawn) return;
+  drawn = key;
+  const parts = [];
+  const running = state.job !== null && state.job.state === "running";
+  if (running) {
+    if (live === null) live = runningCard();
+    fillRunning(live, state.job);
+    parts.push(live.card);
+  } else {
+    live = null;
+    if (state.job !== null) parts.push(resultCard(state.job));
+  }
+  if (notice) parts.push(el("p", "plain", notice));
+  if (!running) {
+    if (state.disks.length) state.disks.forEach(d => parts.push(diskCard(d)));
+    else parts.push(el("p", "plain", "Connect an external disk."));
+  }
+  if (running && view.firstChild === live.card) {       // leave the running card where it is
+    while (live.card.nextSibling) live.card.nextSibling.remove();
+    view.append(...parts.slice(1));
+  } else {
+    view.replaceChildren(...parts);
+  }
+}
+
+function drawStopped() {
+  if (drawn === "stopped") return;
+  drawn = "stopped";
+  live = null;
+  if (confirmBox.open) confirmBox.close();
+  view.replaceChildren(el("p", "plain", "Disk Eraser has stopped. Open it again from the Desktop icon."));
+}
+
+function poll() {
+  return fetch("/api/state", {cache: "no-store", headers: {"X-Token": TOKEN}})   // the token says: the page is open
+    .then(r => { if (!r.ok) throw new Error("state " + r.status); return r.json(); })
+    .then(state => {
+      if (state.instance !== INSTANCE) { location.reload(); return; }   // the tool was started again
+      misses = 0;
+      draw(state);
+    })
+    .catch(() => { misses += 1; if (misses >= 2) drawStopped(); });
+}
+
+document.getElementById("cancel").addEventListener("click", () => { chosen = null; confirmBox.close(); });
+document.getElementById("go").addEventListener("click", () => {
+  const disk = chosen;
+  chosen = null;
+  confirmBox.close();
+  if (disk) post("/api/erase", {id: disk.id, size: disk.size});
+});
+
+poll();
+setInterval(poll, 1000);
+</script>
+</body>
+</html>
