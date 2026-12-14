@@ -226,4 +226,9 @@ A log line per job event goes to `disk-eraser.log`, and the last erase to
   - After two and a half minutes, at about 13%, the USB case dropped its link. The
     tool ended with "Failed while writing random data. The disk may be partly
     overwritten and needs a full erase."
-  - A complete run on a real disk is still to come.
+  - The next run, on the same disk and case, completed in 49 minutes: random data
+    19 min 27 s (429 MB/s), zeros 18 min 01 s (463 MB/s), the read-back check
+    11 min 18 s (738 MB/s). The USB case accepted the flush command. The empty drive
+    was made, the Mac mounted it, and the tool ejected it: "Erased. You can unplug it."
+  - Still unproven on real hardware: a hard disk, a pen drive, another Mac or macOS
+    version.

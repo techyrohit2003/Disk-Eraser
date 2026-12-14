@@ -97,10 +97,12 @@ Mac only (`127.0.0.1`).
 Built and tested on one Mac: macOS 27.0.1, Apple Silicon, `/usr/bin/python3` 3.9.
 
 - 239 automated tests. The ones that run the real steps erase disk images only.
-- On a real 500 GB SSD in a USB case: the Mac's box, the hand-over after Touch ID and
-  the writing (more than 400 MB/s) worked, and a cancelled box erased nothing. That run
+- One complete erase of a real disk so far (14 Dec 2026): a 500 GB SSD in a USB case,
+  49 minutes from the press to "Erased. You can unplug it." Writing random data took
+  19 minutes, writing zeros 18, reading every byte back 11.
+- On the same disk before that: a cancelled Touch ID box erased nothing, and one run
   ended at about 13% because the USB case dropped its link, which the tool reported.
-- A complete run on a real disk has not been recorded yet.
+- Not yet run on a real hard disk or pen drive, or on another Mac or macOS version.
 
 How it works, and why, is written down in
 [`docs/superpowers/specs/2026-12-14-disk-eraser-design.md`](docs/superpowers/specs/2026-12-14-disk-eraser-design.md).
