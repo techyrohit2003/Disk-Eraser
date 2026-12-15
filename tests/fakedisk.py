@@ -12,7 +12,23 @@ from eraser import engine
 OLD = b"OLD SECRET DATA "
 
 
-class FakeDisk(engine.Handle):
+class FileHandle(engine.Handle):
+    """A plain file read and written at any position, also on Windows, which has no pread and pwrite."""
+
+    def pread(self, n, offset):
+        if hasattr(os, "pread"):
+            return super().pread(n, offset)
+        os.lseek(self.fd, offset, os.SEEK_SET)
+        return os.read(self.fd, n)
+
+    def pwrite(self, data, offset):
+        if hasattr(os, "pwrite"):
+            return super().pwrite(data, offset)
+        os.lseek(self.fd, offset, os.SEEK_SET)
+        return os.write(self.fd, data)
+
+
+class FakeDisk(FileHandle):
     def __init__(self, size, *, old=OLD):
         fd, self.path = tempfile.mkstemp(prefix="fakedisk-")
         os.write(fd, (old * (size // len(old) + 1))[:size])

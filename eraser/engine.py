@@ -4,15 +4,22 @@ It knows nothing about which disk: it works on the handle it is given. Getting
 the handle is the Mac's job: `open_with_permission` asks `/usr/libexec/authopen`,
 which shows the Mac's own Touch ID or password box and hands back the open disk.
 Nothing here runs as the administrator.
+
+The two passes and the check are the same on Windows; there the open disk comes
+from `eraser/windisks.py`.
 """
 import errno
-import fcntl
 import os
 import socket
 import stat
 import struct
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
+
+try:
+    import fcntl
+except ImportError:                 # Windows: its open disk is the one in eraser/windisks.py
+    fcntl = None
 
 CHUNK = 8 * 1024 * 1024
 AUTHOPEN = "/usr/libexec/authopen"

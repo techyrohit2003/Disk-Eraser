@@ -1,3 +1,4 @@
+import os
 import unittest
 
 from eraser import macdisks
@@ -183,6 +184,7 @@ class FindDisk(unittest.TestCase):
         self.assertIsNone(macdisks.find_disk("disk4", run=fx.fake_run(fx.mac_alone())))
 
 
+@unittest.skipIf(os.name == "nt", "runs programs of the Mac")
 class RunPlist(unittest.TestCase):
     def test_parses_a_property_list(self):
         xml = ('<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>'

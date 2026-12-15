@@ -9,6 +9,10 @@ once more after the Mac has opened it: a name like disk4 can come to mean
 another disk at any moment, and a command is never run on a disk that did not
 pass the check just before.
 
+What differs between the Mac and Windows is in a set of "steps": the words on the
+page and the commands of the short steps. `MacSteps` is here, the one for Windows
+in `eraser/windisks.py`.
+
 When a job ends before a single byte was written, the disk's drives are mounted
 again, so that the disk does not just vanish from Finder.
 
@@ -46,6 +50,35 @@ SURPRISE_NOTHING = "Something went wrong. Nothing was erased."
 CHECK_LABEL = "Checking it is blank"
 
 
+class MacSteps:
+    """The Mac's words, and its commands for the short steps on the disk with a given name."""
+    OPENING = "Waiting for Touch ID or password"
+    NOT_OPENED = NO_PERMISSION
+    EJECT_BY_HAND = EJECT_BY_HAND
+
+    valid_name = staticmethod(macdisks.valid_name)
+
+    @staticmethod
+    def device(name):
+        return "/dev/r" + name
+
+    @staticmethod
+    def unmount(name):
+        return ["diskutil", "unmountDisk", name]
+
+    @staticmethod
+    def mount(name):
+        return ["diskutil", "mountDisk", name]
+
+    @staticmethod
+    def make_drive(name):
+        return ["diskutil", "eraseDisk", "ExFAT", "ERASED", "GPT", name]
+
+    @staticmethod
+    def eject(name):
+        return ["diskutil", "eject", name]
+
+
 def run_command(argv, timeout):
     """Run a short command. Returns (exit code, last line of what it printed).
 
@@ -72,8 +105,8 @@ def keep_awake():
 class Job:
     def __init__(self, disk, *, find=macdisks.find_disk, open_device=engine.open_with_permission,
                  run_command=run_command, keep_awake=keep_awake, log=None, record=None,
-                 clock=time.monotonic, chunk=engine.CHUNK, retry_pause=3.0):
-        if not macdisks.valid_name(disk.bsd):
+                 clock=time.monotonic, chunk=engine.CHUNK, retry_pause=3.0, steps=MacSteps):
+        if not steps.valid_name(disk.bsd):
             raise ValueError("not the name of a whole disk: %r" % (disk.bsd,))
         self.disk = disk
         self._find = find
@@ -85,6 +118,7 @@ class Job:
         self._clock = clock
         self._chunk = chunk
         self._retry_pause = retry_pause
+        self._words = steps
         self._passes = [("zeros", "Writing zeros")]
         if disk.medium != "hdd":                # SSD, or not known to be a hard disk: random data first
             self._passes.insert(0, ("random", "Writing random data"))
@@ -215,7 +249,7 @@ class Job:
         try:
             awake = self._keep_awake()
         except Exception as e:
-            self._say("the Mac could not be kept awake: %r" % (e,))
+            self._say("the computer could not be kept awake: %r" % (e,))
         try:
             state, message = self._erase()
         except Exception as e:                  # a bug must not leave the page saying "running" for ever
@@ -241,7 +275,7 @@ class Job:
         self._say("job start: %s (%s), %d bytes, %s, id %d" % (d.name, d.bsd, d.size, d.medium, d.reg_id))
         if self._stop.is_set():
             return "stopped", STOPPED_NOTHING
-        unmounted = self._command(["diskutil", "unmountDisk", d.bsd], UNMOUNT_SECONDS, retry_failed=False)
+        unmounted = self._command(self._words.unmount(d.bsd), UNMOUNT_SECONDS, retry_failed=False)
         if unmounted == "changed":
             return "failed", CHANGED
         try:
@@ -255,21 +289,21 @@ class Job:
         return "done", self._finish()           # the data is gone: Stop no longer applies
 
     def _on_the_disk(self):
-        """Ask the Mac for the open disk, write over it, check it. Returns None when all of it
-        went through, or (state, message) when it ended early."""
-        device = "/dev/r" + self.disk.bsd
+        """Ask for the open disk, write over it, check it. Returns None when all of it went
+        through, or (state, message) when it ended early."""
+        device = self._words.device(self.disk.bsd)
         if self._stop.is_set():
             return "stopped", STOPPED_NOTHING
         if not self._same_disk():
             return "failed", CHANGED
-        self._show(0, "Waiting for Touch ID or password")
+        self._show(0, self._words.OPENING)
         try:
             handle = self._open_device(device, should_stop=self._stop.is_set)
         except engine.Stopped:
             return "stopped", STOPPED_NOTHING
         except (engine.Refused, OSError) as e:
-            self._say("the Mac did not hand over the disk: %s" % (e,))
-            return "failed", NO_PERMISSION
+            self._say("the disk was not handed over: %s" % (e,))
+            return "failed", self._words.NOT_OPENED
         try:
             return self._overwrite(handle, device)
         finally:
@@ -283,7 +317,7 @@ class Job:
         if self._touched:
             return
         self._show(0, "Finishing")
-        self._command(["diskutil", "mountDisk", self.disk.bsd], MOUNT_SECONDS, retry_failed=False)
+        self._command(self._words.mount(self.disk.bsd), MOUNT_SECONDS, retry_failed=False)
 
     def _overwrite(self, handle, device):
         """The passes and the check. Returns None when all of it went through,
@@ -331,12 +365,11 @@ class Job:
         """Make the empty drive and eject. Returns the message for the page."""
         d = self.disk
         self._show(self._steps, "Making empty drive")
-        formatted = self._command(["diskutil", "eraseDisk", "ExFAT", "ERASED", "GPT", d.bsd],
-                                  FORMAT_SECONDS, retry_failed=True) == "ok"
+        formatted = self._command(self._words.make_drive(d.bsd), FORMAT_SECONDS, retry_failed=True) == "ok"
         self._show(0, "Finishing")
-        ejected = self._command(["diskutil", "eject", d.bsd], EJECT_SECONDS, retry_failed=True) == "ok"
+        ejected = self._command(self._words.eject(d.bsd), EJECT_SECONDS, retry_failed=True) == "ok"
         if not formatted:
             return NO_DRIVE
         if not ejected:
-            return EJECT_BY_HAND
+            return self._words.EJECT_BY_HAND
         return DONE

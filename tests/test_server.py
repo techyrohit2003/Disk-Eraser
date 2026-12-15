@@ -344,8 +344,8 @@ class Idle(ServerCase):
 
 class WhereTheLogGoes(unittest.TestCase):
     def test_the_folder_named_by_the_start_script(self):
-        self.assertEqual(server.var_dir({"DISK_ERASER_VAR": "/Users/someone/Library/Logs/Disk Eraser"}),
-                         "/Users/someone/Library/Logs/Disk Eraser")
+        folder = os.path.join(tempfile.gettempdir(), "Logs", "Disk Eraser")
+        self.assertEqual(server.var_dir({"DISK_ERASER_VAR": folder}), folder)
 
     def test_var_beside_the_code_when_none_is_named(self):
         here = os.path.dirname(os.path.dirname(os.path.abspath(server.__file__)))
@@ -419,7 +419,7 @@ class AfterTheToolWasStartedAgain(unittest.TestCase):
         job = state["job"]
         self.assertEqual((job["state"], job["message"]), ("done", "Erased. You can unplug it."))
         self.assertEqual(job["disk"], {"name": "Cablet USB 3.1", "size": 500107862016, "bsd": ""})
-        self.assertEqual(job["when"], time.strftime("%-d %b, %-I:%M %p", time.localtime(ENDED)))
+        self.assertEqual(job["when"], server._when(time.localtime(ENDED)))
         self.assertRegex(job["when"], r"^\d{1,2} [A-Z][a-z]{2}, \d{1,2}:\d{2} [AP]M$")
         self.assertEqual((job["percent"], job["seconds_left"]), (None, None))
         self.assertEqual([d["name"] for d in state["disks"]], ["WD Elements 25A2"])     # the disks are listed beside it
@@ -454,6 +454,22 @@ class AfterTheToolWasStartedAgain(unittest.TestCase):
         self.assertEqual(app.stop()[0], 409)                    # there is nothing to stop
         self.assertEqual(app.erase(HDD.reg_id, HDD.size)[0], 200)
         self.assertEqual(len(self.jobs), 1)
+
+
+class OnWhichComputer(unittest.TestCase):
+    def test_each_system_gets_its_own_disks_and_its_own_erase(self):
+        from eraser import job, macdisks, windisks, winerase
+        real = os.name
+        self.addCleanup(setattr, os, "name", real)
+        os.name = "posix"
+        self.assertEqual(server.this_computer(), (macdisks.list_disks, job.Job))
+        os.name = "nt"
+        self.assertEqual(server.this_computer(), (windisks.list_disks, winerase.ElevatedJob))
+
+    def test_the_time_of_an_erase_reads_the_same_everywhere(self):
+        for text, want in (("2026-12-14 15:20", "14 Dec, 3:20 PM"), ("2026-12-04 00:05", "4 Dec, 12:05 AM"),
+                           ("2026-12-04 12:00", "4 Dec, 12:00 PM")):
+            self.assertEqual(server._when(time.strptime(text, "%Y-%m-%d %H:%M")), want)
 
 
 class Binding(unittest.TestCase):

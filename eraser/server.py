@@ -14,6 +14,7 @@ import hmac
 import json
 import os
 import secrets
+import socket
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -66,10 +67,20 @@ class LastErase:
         return entry if whole else None
 
 
-def job_maker(log, store, **options):
+def job_maker(log, store, *, make=None, **options):
     """Makes jobs as the tool runs them: they write to the log and keep their result in the store."""
+    if make is None:
+        from eraser.job import Job as make
+    return lambda disk: make(disk, log=log, record=store.save, **options)
+
+
+def this_computer():
+    """(what lists the disks, what erases one) on the system this runs on."""
+    if os.name == "nt":
+        from eraser import windisks, winerase
+        return windisks.list_disks, winerase.ElevatedJob
     from eraser.job import Job
-    return lambda disk: Job(disk, log=log, record=store.save, **options)
+    return macdisks.list_disks, Job
 
 
 class App:
@@ -114,7 +125,7 @@ class App:
                 "disk": {"name": last["name"], "size": last["size"], "bsd": ""},
                 "step": 0, "steps": 0, "label": "", "percent": None, "seconds_left": None,
                 "message": CUT_OFF if cut_off else last["message"],
-                "when": time.strftime("%-d %b, %-I:%M %p", time.localtime(last["at"]))}
+                "when": _when(time.localtime(last["at"]))}
 
     def state(self):
         with self._lock:
@@ -149,6 +160,12 @@ class App:
 
     def idle(self):
         return not self._running() and self._clock() - self._last_request >= IDLE_SECONDS
+
+
+def _when(t):
+    """"14 Dec, 3:20 PM". Windows has no way to leave out the leading zeros."""
+    return "%d %s, %d:%02d %s" % (t.tm_mday, time.strftime("%b", t), t.tm_hour % 12 or 12, t.tm_min,
+                                  "AM" if t.tm_hour < 12 else "PM")
 
 
 def _disk_json(disk):
@@ -246,9 +263,19 @@ def var_dir(environ=os.environ):
     return named if os.path.isabs(named) else os.path.join(os.path.dirname(HERE), "var")
 
 
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    # On Windows "reuse" would let a second program listen on the same address beside this one.
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if os.name == "nt":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def make_server(app, port=PORT):
-    httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    httpd.daemon_threads = True
+    httpd = Server(("127.0.0.1", port), Handler)
     httpd.app = app
     return httpd
 
@@ -264,7 +291,8 @@ def main():
             f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + line + "\n")
 
     store = LastErase(os.path.join(var, "last-erase.json"))
-    app = App(make_job=job_maker(log, store), last=store.load())
+    list_disks, make = this_computer()
+    app = App(list_disks=list_disks, make_job=job_maker(log, store, make=make), last=store.load())
     try:
         httpd = make_server(app)
     except OSError:

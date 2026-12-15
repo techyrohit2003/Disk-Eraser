@@ -9,7 +9,7 @@ import unittest
 import zlib
 
 from eraser import engine
-from tests.fakedisk import FakeDisk, OLD
+from tests.fakedisk import FakeDisk, FileHandle, OLD
 
 SMALL = 4096                      # chunk used in most tests, so a few KB already means several chunks
 SIZE = 5 * SMALL + 1234           # not a multiple of the chunk
@@ -32,7 +32,7 @@ class EngineCase(unittest.TestCase):
     def file_handle(self, content):
         fd, path = tempfile.mkstemp(prefix="engine-")
         os.write(fd, content)
-        handle = engine.Handle(fd)
+        handle = FileHandle(fd)
         self.addCleanup(os.unlink, path)
         self.addCleanup(self.close_quietly, handle)
         return handle, path
@@ -243,6 +243,7 @@ class CheckBlank(EngineCase):
         self.assertEqual(caught.exception.offset, 2 * SMALL)
 
 
+@unittest.skipIf(os.name == "nt", "the Mac's open disk")
 class TheHandle(EngineCase):
     def test_size_of_a_file(self):
         handle, _ = self.file_handle(b"x" * 12345)
@@ -296,6 +297,7 @@ socket.send_fds(out, [b"\\0"], [fd])
 """
 
 
+@unittest.skipIf(os.name == "nt", "the Mac's way to open a disk")
 class OpenWithPermission(unittest.TestCase):
     """The Mac's helper is replaced by a script that does what its manual says: it gets
     `-stdoutpipe -o <flags> <path>` and sends the open file back over its standard output."""

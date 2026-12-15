@@ -783,6 +783,7 @@ class KeepAwake(JobCase):
         self.run_job()
         self.assertEqual([a.ended for a in self.awake], [1])
 
+    @unittest.skipIf(os.name == "nt", "caffeinate is the Mac's")
     def test_the_real_one_is_gone_when_the_job_ends(self):
         started = []
 
@@ -810,6 +811,7 @@ class KeepAwake(JobCase):
         self.assertEqual((snap["state"], snap["message"]), ("done", DONE))
 
 
+@unittest.skipIf(os.name == "nt", "runs programs of the Mac")
 class RealHelpers(unittest.TestCase):
     def test_run_command_gives_exit_code_and_last_line(self):
         self.assertEqual(job.run_command(["/bin/sh", "-c", "echo one; echo two >&2; exit 3"], 10), (3, "two"))

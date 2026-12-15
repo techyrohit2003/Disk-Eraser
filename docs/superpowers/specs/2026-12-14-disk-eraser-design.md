@@ -170,9 +170,42 @@ card of a running erase is made once and only filled in again, so that a press o
   approval is not reused by another program, so the box comes up for every erase.
 - One job at a time. A second erase request while one runs is refused.
 
+## Windows
+
+Added on 15 Dec 2026. The page, the two passes, the check, the same-disk checks, the
+messages and the kept result are the same code as on the Mac. What is different:
+
+- **Which disks are offered.** Only disks on the USB bus, writable, with a known size,
+  and never the disk Windows runs from or the one the computer starts from. If one of
+  those two cannot be worked out, nothing is offered. A disk in a Thunderbolt or eSATA
+  case is not offered: Windows does not say reliably whether such a disk is inside or
+  outside the computer.
+- **The id of a connection** is the time Windows notes when a disk is connected
+  (`DEVPKEY_Device_LastArrivalDate`). It is new on every re-plug.
+- **Permission.** Windows lets only an administrator write to a whole disk. The tool
+  itself is never one. For each erase it has Windows start a helper
+  (`eraser/winerase.py`) as administrator, and Windows asks with its own Yes/No box.
+  The helper is started for one disk (name, id, size), looks for itself whether that
+  disk may be offered, runs the erase job, reports over `127.0.0.1` with a key that is
+  new each time, and ends. The tool can only tell it "go" and "stop". When the tool is
+  gone, the helper stops the erase.
+- **Taking the disk from Windows.** Every drive on the disk is locked and stays locked
+  while the tool writes. A drive that is in use cannot be locked; then nothing is
+  erased and the page says that the disk is in use.
+- **Always two passes.** Windows does not say reliably whether a disk in a USB case is
+  a hard disk. The page says "SSD" when Windows is sure of that, else nothing.
+- **The empty drive** is made with `diskpart` (exFAT, named ERASED). Up to 2 TB the disk
+  gets the older kind of partition table, which every computer reads. `diskpart` answers
+  in the computer's language, so the tool looks at the disk to see whether it worked.
+- **Eject.** Windows is asked to eject the device. When it refuses, the page says "Erased.
+  Use Safely Remove Hardware before unplugging it."
+- **Where it lives.** `make-app.cmd` puts a copy into `%LOCALAPPDATA%\Disk Eraser\app`,
+  the logs go to `logs` beside it, and an icon goes on the Desktop.
+
 ## Parts
 
-All Python 3 standard library, run with `/usr/bin/python3`.
+All Python 3 standard library, run with `/usr/bin/python3` on a Mac and with Python 3.9
+or newer on Windows.
 
 | File | What it does |
 |---|---|
@@ -181,7 +214,11 @@ All Python 3 standard library, run with `/usr/bin/python3`.
 | `eraser/job.py` | One erase job: the steps, the same-disk checks, progress, stop, result. Takes the disk opener and the command runner as parameters so tests can replace them. |
 | `eraser/server.py` | The local web server: page, state, erase, stop. Host, token and origin checks. Idle stop. Keeps the last erase. |
 | `eraser/page.html` | The page. |
-| `start.sh`, `make-app.sh` | Start the tool and open the page; build the Desktop icon. |
+| `start.sh`, `make-app.sh` | Mac: start the tool and open the page; build the Desktop icon. |
+| `eraser/windisks.py` | Windows: the disks and which may be offered, the open disk, the short steps (lock, empty drive, eject). |
+| `eraser/winerase.py` | Windows: the erase job in a helper that runs as administrator, and the tool's side of it. |
+| `eraser/winstart.py`, `eraser/winsetup.py`, `make-app.cmd` | Windows: start the tool and open the page; install it with its Desktop icon. |
+| `.github/workflows/windows.yml` | Runs the tests on GitHub's Windows computers. |
 | `tests/` | See below. |
 
 A log line per job event goes to `disk-eraser.log`, and the last erase to
@@ -218,6 +255,13 @@ A log line per job event goes to `disk-eraser.log`, and the last erase to
 - **The app builder:** `make-app.sh` is run for real into a pretend home folder on a
   spare port: it builds the app, replaces only its own, builds nothing during an
   erase, stops an idle tool, and leaves another program on the port alone.
+- **On a real Windows** (GitHub's test computers, Windows Server 2022 and 2025): the real
+  steps on virtual disks the tests make themselves: an old Windows disk with hidden
+  partitions, a disk without any partition, one that is a single drive without a
+  partition table, a file kept open, Stop before the first byte, a re-plug, and the
+  whole way through the administrator helper. `make-app.cmd` and the icon are run for
+  real into a pretend home folder. Those computers have no USB disk and do not show the
+  Yes/No box: both are still unproven, and so are Windows 10 and 11.
 - **On a real disk, started by the owner (14 Dec 2026, a 500 GB SSD in a USB case):**
   - The Mac's box was cancelled once: the page said "The Mac did not give permission.
     Nothing was erased." and the disk was mounted again.
@@ -230,5 +274,7 @@ A log line per job event goes to `disk-eraser.log`, and the last erase to
     19 min 27 s (429 MB/s), zeros 18 min 01 s (463 MB/s), the read-back check
     11 min 18 s (738 MB/s). The USB case accepted the flush command. The empty drive
     was made, the Mac mounted it, and the tool ejected it: "Erased. You can unplug it."
+  - Later the same day a second disk, a 512 GB SSD in the same case, completed in 55
+    minutes.
   - Still unproven on real hardware: a hard disk, a pen drive, another Mac or macOS
     version.
